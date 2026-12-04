@@ -3,9 +3,14 @@
     {
       "name": "Klein Breesen",
       "type": "peatland",
-      "boundary_file": "data/klein_breesen.geojson",
-      "center_lat": 54.2928,
-      "center_lon": 12.5064
+      "bounding_box": [12.5060, 54.2925, 12.5068, 54.2931],
+      "rainfall": [324, 232, 301, 265, 318, 241, 295, 335, 271, 258]
+    },
+    {
+      "name": "Wusseken",
+      "type": "woodland",
+      "bounding_box": [13.5000, 53.8000, 13.5100, 53.8100],
+      "rainfall": [300, 250, 280, 270, 310, 240, 290, 330, 260, 255]
     }
   ]
 }
