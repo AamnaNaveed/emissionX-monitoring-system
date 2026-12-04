@@ -29,7 +29,7 @@ The **Output Engine** is currently functional. It reads historical data (Klein B
 ## 💻 Development Roadmap
 
 *   [x] **Phase 1:** Build the automated PDF generator and charting engine.
-*   [ ] **Phase 2:** Connect to Google Earth Engine Python API and DWD Weather API for live data fetching.
+*   [x] **Phase 2:** Connect to Google Earth Engine Python API and DWD Weather API for live data fetching.
 *   [ ] **Phase 3:** Dockerize the application for deployment on the eMission-X Synology NAS.
 *   [ ] **Phase 4:** Add automated email delivery and Ecological KPI calculations.
 
