@@ -2,36 +2,42 @@
 
 An automated, modular environmental monitoring system designed for **eMission-X gGmbH**. 
 
-This system pulls satellite and weather data to automatically generate monthly scientific reports on rewilding progress, peatland restoration, and ecosystem resilience across eMission-X properties.
+This system pulls satellite and weather data to automatically generate monthly scientific reports on rewetting progress, peatland restoration, and ecosystem resilience across eMission-X properties.
 
 ## 🏗️ System Architecture
 
-The system is built in Python and is designed to be fully modular and deployable via Docker on eMission-X's local server infrastructure (Synology NAS).
+The system is built in Python and is designed to be fully modular.
 
 1. **Configuration:** Properties are managed via a `config.json` file, allowing new plots to be added without changing the core code.
-2. **Data Pipeline:** Automatically fetches Sentinel-2 (NDVI, NDWI, NDMI), Sentinel-1 (Radar), and official DWD weather data.
-3. **Output Engine:** Generates a monthly PDF "Executive Briefing" with charts, maps, and automated scientific summaries.
+2. **Data Pipeline:** Automatically fetches Sentinel-2 (NDVI, NDWI, NDMI) and official weather data.
+3. **Output Engine:** Generates a PDF "Executive Briefing" with charts and automated scientific summaries.
+4. **Archiving:** Automatically saves raw numerical data to CSV files to build a permanent historical database.
 
 ## 📂 Repository Structure
 
 *   `config.json`: The list of properties, boundaries, and coordinates.
 *   `scripts/`: The Python source code.
-    *   `generate_pdf.py`: The report generation engine (Phase 1).
-    *   `fetch_data.py`: The satellite and weather API pipeline (Phase 2).
+    *   `ultimate_pipeline.py`: The complete, integrated data engine.
+*   `data/`: The historical database (CSVs).
 *   `requirements.txt`: The Python dependencies needed to run the system.
 
-## 🚀 Current Status (Phase 1 Complete)
+## 🚀 Current Status (Phases 1-3 Complete)
 
-The **Output Engine** is currently functional. It reads historical data (Klein Breesen Peatland), generates a 10-year trend chart, and uses automated logic to write a scientific executive summary into a clean PDF report.
+The Python backend is fully functional. When run, the system will:
+1. Connect to Google Earth Engine and the Open-Meteo Weather API.
+2. Fetch 10 years of historical data for all properties listed in `config.json`.
+3. Calculate Vegetation (NDVI), Water (NDWI), and Moisture (NDMI) indices.
+4. Generate automated PDF reports with 3-line charts.
+5. Save the raw data to CSV files for long-term monitoring.
 
-*   *See the `Klein_Breesen_Report_2026_Final.pdf` in this repository for a sample output.*
+*   *See the `Klein_Breesen_Full_Report.pdf` and `data/Klein_Breesen_Data.csv` in this repository for sample outputs.*
 
 ## 💻 Development Roadmap
 
 *   [x] **Phase 1:** Build the automated PDF generator and charting engine.
-*   [x] **Phase 2:** Connect to Google Earth Engine Python API and DWD Weather API for live data fetching.
-*   [ ] **Phase 3:** Dockerize the application for deployment on the eMission-X Synology NAS.
-*   [ ] **Phase 4:** Add automated email delivery and Ecological KPI calculations.
+*   [x] **Phase 2:** Connect to Google Earth Engine Python API for live data fetching.
+*   [x] **Phase 3:** Implement modular config logic, CSV archiving, and live weather APIs.
+*   [ ] **Phase 4:** Dockerize the application for deployment on the eMission-X Synology NAS.
 
 ## 👩‍💻 Author
 **Aamna Naveed**  
