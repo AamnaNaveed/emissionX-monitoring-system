@@ -1,0 +1,11 @@
+{
+  "properties": [
+    {
+      "name": "Klein Breesen",
+      "type": "peatland",
+      "boundary_file": "data/klein_breesen.geojson",
+      "center_lat": 54.2928,
+      "center_lon": 12.5064
+    }
+  ]
+}
