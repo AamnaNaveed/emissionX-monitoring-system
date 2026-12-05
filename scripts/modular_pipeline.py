@@ -5,6 +5,7 @@ from fpdf import FPDF
 import os
 import json
 import requests
+import urllib.request
 
 # 1. Load the config file
 with open('config.json', 'r') as f:
@@ -36,18 +37,15 @@ for prop in config['properties']:
     try:
         weather_url = f"https://archive-api.open-meteo.com/v1/archive?latitude={lat}&longitude={lon}&start_date=2017-01-01&end_date=2025-12-31&daily=precipitation_sum&timezone=Europe%2FBerlin"
         weather_response = requests.get(weather_url).json()
-        
         dates = pd.to_datetime(weather_response['daily']['time'])
         rain = weather_response['daily']['precipitation_sum']
         weather_df = pd.DataFrame({'Date': dates, 'Rainfall': rain})
-        
         for year in years:
             year_rain = weather_df[(weather_df['Date'].dt.year == year) & 
                                    (weather_df['Date'].dt.month >= 3) & 
                                    (weather_df['Date'].dt.month <= 8)]['Rainfall'].sum()
-            rainfall_data.append(round(year_rain, 1))
+            rainfall_data.append(round(year_rain, 1) if not pd.isna(year_rain) else 0.0)
     except Exception as e:
-        print(f"⚠️ Weather API failed. Using config data.")
         rainfall_data = prop.get('rainfall', [0]*10)
 
     # --- Fetch Satellite Data (Optical + Radar) ---
@@ -59,72 +57,97 @@ for prop in config['properties']:
         start_date = f'{year}-03-01'
         end_date = f'{year}-08-31'
         
-        # OPTICAL: Sentinel-2
         s2 = ee.ImageCollection('COPERNICUS/S2_SR_HARMONIZED') \
-            .filterBounds(area) \
-            .filterDate(start_date, end_date) \
-            .filter(ee.Filter.lt('CLOUDY_PIXEL_PERCENTAGE', 20)) \
-            .median() \
-            .clip(area)
+            .filterBounds(area).filterDate(start_date, end_date) \
+            .filter(ee.Filter.lt('CLOUDY_PIXEL_PERCENTAGE', 20)).median().clip(area)
         
         ndvi = s2.normalizedDifference(['B8', 'B4']).rename('NDVI')
         ndwi = s2.normalizedDifference(['B3', 'B8']).rename('NDWI')
         ndmi = s2.normalizedDifference(['B8', 'B11']).rename('NDMI')
         
-        # RADAR: Sentinel-1 (VV Polarization)
         s1 = ee.ImageCollection('COPERNICUS/S1_GRD') \
-            .filterBounds(area) \
-            .filterDate(start_date, end_date) \
+            .filterBounds(area).filterDate(start_date, end_date) \
             .filter(ee.Filter.listContains('transmitterReceiverPolarisation', 'VV')) \
-            .select('VV') \
-            .median() \
-            .clip(area)
+            .select('VV').median().clip(area)
         
-        # Combine all bands
         combined = ndvi.addBands(ndwi).addBands(ndmi).addBands(s1)
         stats = combined.reduceRegion(reducer=ee.Reducer.mean(), geometry=area, scale=10, maxPixels=1e9)
         
-        # Safe extraction
-        ndvi_val = stats.get('NDVI').getInfo()
-        ndwi_val = stats.get('NDWI').getInfo()
-        ndmi_val = stats.get('NDMI').getInfo()
-        radar_val = stats.get('VV').getInfo()
-        
         data_list.append({
             'Year': year, 
-            'NDVI': round(ndvi_val, 3) if ndvi_val else None,
-            'NDWI': round(ndwi_val, 3) if ndwi_val else None,
-            'NDMI': round(ndmi_val, 3) if ndmi_val else None,
-            'Radar_VV': round(radar_val, 3) if radar_val else None
+            'NDVI': round(stats.get('NDVI').getInfo(), 3) if stats.get('NDVI').getInfo() else None,
+            'NDWI': round(stats.get('NDWI').getInfo(), 3) if stats.get('NDWI').getInfo() else None,
+            'NDMI': round(stats.get('NDMI').getInfo(), 3) if stats.get('NDMI').getInfo() else None,
+            'Radar_VV': round(stats.get('VV').getInfo(), 3) if stats.get('VV').getInfo() else None
         })
 
-    # Create DataFrame and add rainfall
     df = pd.DataFrame(data_list)
     df['Rainfall_mm'] = rainfall_data[:len(df)]
     
-    # Save to Master CSV
     csv_filename = f'{prop_name.replace(" ", "_")}_Data.csv'
     df.to_csv(csv_filename, index=False)
-    print(f"✅ Saved raw data (including Radar) to {csv_filename}")
 
-    # Generate Chart
+    # --- Download Satellite Image ---
+    print(f"Downloading satellite map image...")
+    map_filename = f'temp_map_{prop_name.replace(" ", "_")}.png'
+    
+    # We use 2025 because we know it has data
+    latest_s2 = ee.ImageCollection('COPERNICUS/S2_SR_HARMONIZED') \
+        .filterBounds(area).filterDate('2025-03-01', '2025-08-31') \
+        .filter(ee.Filter.lt('CLOUDY_PIXEL_PERCENTAGE', 20))
+    
+    # Check Cloud Cover
+    cloud_cover = latest_s2.first().get('CLOUDY_PIXEL_PERCENTAGE').getInfo()
+    cloud_warning = ""
+    if cloud_cover and cloud_cover > 10:
+        cloud_warning = f"\n\nWARNING: High cloud cover detected ({cloud_cover}%) in the 2025 image. Map clarity may be reduced."
+
+    # Download the image
+    median_img = latest_s2.median().clip(area)
+    map_url = median_img.getThumbURL({
+        'min': 0, 'max': 3000, 'bands': ['B4', 'B3', 'B2'], 'dimensions': 400, 'region': area
+    })
+    urllib.request.urlretrieve(map_url, map_filename)
+
+    # --- Generate Chart ---
     chart_filename = f'temp_chart_{prop_name.replace(" ", "_")}.png'
     plt.figure(figsize=(10, 5))
     plt.plot(df['Year'], df['NDVI'], color='green', marker='o', label='NDVI (Vegetation)')
     plt.plot(df['Year'], df['NDMI'], color='purple', marker='^', label='NDMI (Moisture)')
     plt.title(f"{prop_name} - 10 Year Indices Trend")
-    plt.xlabel("Year")
-    plt.ylabel("Index Value")
-    plt.legend()
-    plt.grid(True)
+    plt.xlabel("Year"); plt.ylabel("Index Value"); plt.legend(); plt.grid(True)
     plt.savefig(chart_filename, bbox_inches='tight')
     plt.close()
 
-    # Automated Summary
-    latest = df.iloc[-1]
-    summary = f"In {years[-1]}, {prop_name} recorded a rainfall of {latest['Rainfall_mm']} mm. The vegetation health (NDVI) is {latest['NDVI']} and vegetation moisture (NDMI) is {latest['NDMI']}."
+    # --- KPI Calculation ---
+    latest_rain = df.iloc[-1]['Rainfall_mm']
+    latest_ndmi = df.iloc[-1]['NDMI']
+    
+    if latest_rain == 0 or pd.isna(latest_rain):
+        resilience_score = "N/A"
+        resilience_status = "Data Unavailable (No rainfall data)"
+    else:
+        avg_rain = df['Rainfall_mm'].mean()
+        avg_ndmi = df['NDMI'].mean()
+        rain_deficit = latest_rain - avg_rain
+        ndmi_anomaly = latest_ndmi - avg_ndmi
+        
+        if rain_deficit < 0 and ndmi_anomaly > 0:
+            resilience_score = "100.0%"
+            resilience_status = "Highly Resilient (Dam is buffering the drought)"
+        elif rain_deficit < 0 and ndmi_anomaly < 0:
+            score_val = max(0.0, 100.0 - (abs(ndmi_anomaly / rain_deficit) * 100))
+            resilience_score = f"{score_val:.1f}%"
+            resilience_status = "Vulnerable (Peatland drying with rainfall)"
+        else:
+            resilience_score = "100.0%"
+            resilience_status = "Stable / Healthy"
 
-    # Generate PDF
+    # Construct the summary text
+    summary = f"In {years[-1]}, rainfall was {latest_rain} mm. NDVI is {df.iloc[-1]['NDVI']}, NDMI is {latest_ndmi}.\n\n" \
+              f"PEATLAND RESILIENCE KPI: {resilience_score} - {resilience_status}{cloud_warning}"
+
+    # --- Generate PDF ---
     pdf = PDF()
     pdf.add_page()
     pdf.set_font('Helvetica', 'B', 14)
@@ -137,16 +160,22 @@ for prop in config['properties']:
     pdf.cell(0, 10, 'Executive Summary', new_x="LMARGIN", new_y="NEXT")
     pdf.set_font('Helvetica', '', 11)
     pdf.multi_cell(0, 8, summary)
-    pdf.ln(10)
+    pdf.ln(5)
     
     pdf.image(chart_filename, x=15, w=180)
+    pdf.ln(5)
+    
+    pdf.set_font('Helvetica', 'B', 12)
+    pdf.cell(0, 10, 'Satellite Imagery (True Color, 2025)', new_x="LMARGIN", new_y="NEXT")
+    pdf.image(map_filename, x=60, w=90) 
     
     output_filename = f'{prop_name.replace(" ", "_")}_Full_Report.pdf'
     pdf.output(output_filename)
     
-    if os.path.exists(chart_filename):
-        os.remove(chart_filename)
+    # Cleanup
+    if os.path.exists(chart_filename): os.remove(chart_filename)
+    if os.path.exists(map_filename): os.remove(map_filename)
         
-    print(f"✅ Success! {prop_name} report saved as {output_filename}")
+    print(f"✅ Success! {prop_name} report saved.")
 
 print("\nAll properties processed successfully!")
