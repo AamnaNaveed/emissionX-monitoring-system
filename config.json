@@ -11,6 +11,12 @@
       "type": "woodland",
       "bounding_box": [13.5000, 53.8000, 13.5100, 53.8100],
       "rainfall": [300, 250, 280, 270, 310, 240, 290, 330, 260, 255]
+    },
+    {
+      "name": "Control Site (Müritz)",
+      "type": "unrestored_peatland",
+      "bounding_box": [12.8000, 53.4000, 12.8100, 53.4100],
+      "rainfall": [320, 230, 300, 260, 315, 240, 290, 330, 270, 260]
     }
   ]
 }
