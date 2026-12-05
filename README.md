@@ -43,7 +43,7 @@ This system is fully Dockerized and ready to run on the eMission-X Synology DS22
 
 ### Installation Steps
 1. Clone this repository to the Synology NAS:
-   `git clone https://github.com/YourUsername/emissionx-monitoring-system.git`
+   `git clone https://github.com/AamnaNaveed/emissionx-monitoring-system.git`
    `cd emissionx-monitoring-system`
 2. Authenticate Google Earth Engine (Run this once on a local machine, then copy the `.config/earthengine` folder to the NAS):
    `earthengine authenticate`
