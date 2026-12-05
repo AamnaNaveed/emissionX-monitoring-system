@@ -1,3 +1,5 @@
+earthengine-api
 pandas
 matplotlib
 fpdf2
+requests
