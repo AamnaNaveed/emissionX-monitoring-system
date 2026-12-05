@@ -5,7 +5,6 @@ from fpdf import FPDF
 import os
 import json
 import requests
-import urllib.request
 
 # 1. Load the config file
 with open('config.json', 'r') as f:
@@ -37,15 +36,21 @@ for prop in config['properties']:
     try:
         weather_url = f"https://archive-api.open-meteo.com/v1/archive?latitude={lat}&longitude={lon}&start_date=2017-01-01&end_date=2025-12-31&daily=precipitation_sum&timezone=Europe%2FBerlin"
         weather_response = requests.get(weather_url).json()
+        
         dates = pd.to_datetime(weather_response['daily']['time'])
         rain = weather_response['daily']['precipitation_sum']
         weather_df = pd.DataFrame({'Date': dates, 'Rainfall': rain})
+        
         for year in years:
-            year_rain = weather_df[(weather_df['Date'].dt.year == year) & 
-                                   (weather_df['Date'].dt.month >= 3) & 
-                                   (weather_df['Date'].dt.month <= 8)]['Rainfall'].sum()
-            rainfall_data.append(round(year_rain, 1) if not pd.isna(year_rain) else 0.0)
+            if year == 2026:
+                rainfall_data.append(prop.get('rainfall', [0]*10)[-1]) 
+            else:
+                year_rain = weather_df[(weather_df['Date'].dt.year == year) & 
+                                       (weather_df['Date'].dt.month >= 3) & 
+                                       (weather_df['Date'].dt.month <= 8)]['Rainfall'].sum()
+                rainfall_data.append(round(year_rain, 1) if not pd.isna(year_rain) else 0.0)
     except Exception as e:
+        print(f"⚠️ Weather API failed. Using config data.")
         rainfall_data = prop.get('rainfall', [0]*10)
 
     # --- Fetch Satellite Data (Optical + Radar) ---
@@ -87,28 +92,6 @@ for prop in config['properties']:
     csv_filename = f'{prop_name.replace(" ", "_")}_Data.csv'
     df.to_csv(csv_filename, index=False)
 
-    # --- Download Satellite Image ---
-    print(f"Downloading satellite map image...")
-    map_filename = f'temp_map_{prop_name.replace(" ", "_")}.png'
-    
-    # We use 2025 because we know it has data
-    latest_s2 = ee.ImageCollection('COPERNICUS/S2_SR_HARMONIZED') \
-        .filterBounds(area).filterDate('2025-03-01', '2025-08-31') \
-        .filter(ee.Filter.lt('CLOUDY_PIXEL_PERCENTAGE', 20))
-    
-    # Check Cloud Cover
-    cloud_cover = latest_s2.first().get('CLOUDY_PIXEL_PERCENTAGE').getInfo()
-    cloud_warning = ""
-    if cloud_cover and cloud_cover > 10:
-        cloud_warning = f"\n\nWARNING: High cloud cover detected ({cloud_cover}%) in the 2025 image. Map clarity may be reduced."
-
-    # Download the image
-    median_img = latest_s2.median().clip(area)
-    map_url = median_img.getThumbURL({
-        'min': 0, 'max': 3000, 'bands': ['B4', 'B3', 'B2'], 'dimensions': 400, 'region': area
-    })
-    urllib.request.urlretrieve(map_url, map_filename)
-
     # --- Generate Chart ---
     chart_filename = f'temp_chart_{prop_name.replace(" ", "_")}.png'
     plt.figure(figsize=(10, 5))
@@ -143,9 +126,11 @@ for prop in config['properties']:
             resilience_score = "100.0%"
             resilience_status = "Stable / Healthy"
 
-    # Construct the summary text
+    # Add scientific disclaimer for small properties
+    disclaimer = "\n\nNote: Visual satellite imagery is not included in this report. For properties smaller than 1 hectare, free Sentinel-2 imagery lacks the resolution for visual mapping. Drone orthomosaics are recommended for visual site monitoring."
+
     summary = f"In {years[-1]}, rainfall was {latest_rain} mm. NDVI is {df.iloc[-1]['NDVI']}, NDMI is {latest_ndmi}.\n\n" \
-              f"PEATLAND RESILIENCE KPI: {resilience_score} - {resilience_status}{cloud_warning}"
+              f"PEATLAND RESILIENCE KPI: {resilience_score} - {resilience_status}{disclaimer}"
 
     # --- Generate PDF ---
     pdf = PDF()
@@ -160,22 +145,17 @@ for prop in config['properties']:
     pdf.cell(0, 10, 'Executive Summary', new_x="LMARGIN", new_y="NEXT")
     pdf.set_font('Helvetica', '', 11)
     pdf.multi_cell(0, 8, summary)
-    pdf.ln(5)
+    pdf.ln(10)
     
+    # Add Chart
     pdf.image(chart_filename, x=15, w=180)
-    pdf.ln(5)
-    
-    pdf.set_font('Helvetica', 'B', 12)
-    pdf.cell(0, 10, 'Satellite Imagery (True Color, 2025)', new_x="LMARGIN", new_y="NEXT")
-    pdf.image(map_filename, x=60, w=90) 
     
     output_filename = f'{prop_name.replace(" ", "_")}_Full_Report.pdf'
     pdf.output(output_filename)
     
     # Cleanup
     if os.path.exists(chart_filename): os.remove(chart_filename)
-    if os.path.exists(map_filename): os.remove(map_filename)
         
-    print(f"✅ Success! {prop_name} report saved.")
+    print(f"✅ Success! {prop_name} report saved (Map excluded due to resolution limits).")
 
 print("\nAll properties processed successfully!")
