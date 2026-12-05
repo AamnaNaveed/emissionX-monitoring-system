@@ -4,6 +4,7 @@ import matplotlib.pyplot as plt
 from fpdf import FPDF
 import os
 import json
+import requests
 
 # 1. Load the config file
 with open('config.json', 'r') as f:
@@ -24,19 +25,41 @@ class PDF(FPDF):
 for prop in config['properties']:
     prop_name = prop['name']
     bbox = prop['bounding_box']
-    rainfall_data = prop['rainfall']
+    lat = (bbox[1] + bbox[3]) / 2
+    lon = (bbox[0] + bbox[2]) / 2
     
-    print(f"Processing {prop_name}...")
+    print(f"\nProcessing {prop_name}...")
     
-    # Create geometry
+    # --- Fetch Automated Rainfall ---
+    print(f"Fetching weather data...")
+    rainfall_data = []
+    try:
+        weather_url = f"https://archive-api.open-meteo.com/v1/archive?latitude={lat}&longitude={lon}&start_date=2017-01-01&end_date=2025-12-31&daily=precipitation_sum&timezone=Europe%2FBerlin"
+        weather_response = requests.get(weather_url).json()
+        
+        dates = pd.to_datetime(weather_response['daily']['time'])
+        rain = weather_response['daily']['precipitation_sum']
+        weather_df = pd.DataFrame({'Date': dates, 'Rainfall': rain})
+        
+        for year in years:
+            year_rain = weather_df[(weather_df['Date'].dt.year == year) & 
+                                   (weather_df['Date'].dt.month >= 3) & 
+                                   (weather_df['Date'].dt.month <= 8)]['Rainfall'].sum()
+            rainfall_data.append(round(year_rain, 1))
+    except Exception as e:
+        print(f"⚠️ Weather API failed. Using config data.")
+        rainfall_data = prop.get('rainfall', [0]*10)
+
+    # --- Fetch Satellite Data (Optical + Radar) ---
     area = ee.Geometry.Rectangle(bbox)
     data_list = []
 
-    # Fetch satellite data for this specific property
+    print(f"Fetching satellite data...")
     for year in years:
         start_date = f'{year}-03-01'
         end_date = f'{year}-08-31'
         
+        # OPTICAL: Sentinel-2
         s2 = ee.ImageCollection('COPERNICUS/S2_SR_HARMONIZED') \
             .filterBounds(area) \
             .filterDate(start_date, end_date) \
@@ -44,34 +67,62 @@ for prop in config['properties']:
             .median() \
             .clip(area)
         
+        ndvi = s2.normalizedDifference(['B8', 'B4']).rename('NDVI')
         ndwi = s2.normalizedDifference(['B3', 'B8']).rename('NDWI')
-        stats = ndwi.reduceRegion(reducer=ee.Reducer.mean(), geometry=area, scale=10, maxPixels=1e9)
-        ndwi_value = stats.get('NDWI').getInfo()
+        ndmi = s2.normalizedDifference(['B8', 'B11']).rename('NDMI')
         
-        data_list.append({'Year': year, 'Moisture_NDWI': round(ndwi_value, 3) if ndwi_value else None})
+        # RADAR: Sentinel-1 (VV Polarization)
+        s1 = ee.ImageCollection('COPERNICUS/S1_GRD') \
+            .filterBounds(area) \
+            .filterDate(start_date, end_date) \
+            .filter(ee.Filter.listContains('transmitterReceiverPolarisation', 'VV')) \
+            .select('VV') \
+            .median() \
+            .clip(area)
+        
+        # Combine all bands
+        combined = ndvi.addBands(ndwi).addBands(ndmi).addBands(s1)
+        stats = combined.reduceRegion(reducer=ee.Reducer.mean(), geometry=area, scale=10, maxPixels=1e9)
+        
+        # Safe extraction
+        ndvi_val = stats.get('NDVI').getInfo()
+        ndwi_val = stats.get('NDWI').getInfo()
+        ndmi_val = stats.get('NDMI').getInfo()
+        radar_val = stats.get('VV').getInfo()
+        
+        data_list.append({
+            'Year': year, 
+            'NDVI': round(ndvi_val, 3) if ndvi_val else None,
+            'NDWI': round(ndwi_val, 3) if ndwi_val else None,
+            'NDMI': round(ndmi_val, 3) if ndmi_val else None,
+            'Radar_VV': round(radar_val, 3) if radar_val else None
+        })
 
+    # Create DataFrame and add rainfall
     df = pd.DataFrame(data_list)
-    df['Rainfall_mm'] = rainfall_data
+    df['Rainfall_mm'] = rainfall_data[:len(df)]
+    
+    # Save to Master CSV
+    csv_filename = f'{prop_name.replace(" ", "_")}_Data.csv'
+    df.to_csv(csv_filename, index=False)
+    print(f"✅ Saved raw data (including Radar) to {csv_filename}")
 
     # Generate Chart
     chart_filename = f'temp_chart_{prop_name.replace(" ", "_")}.png'
     plt.figure(figsize=(10, 5))
-    plt.plot(df['Year'], df['Moisture_NDWI'], color='blue', marker='o')
-    plt.title(f"{prop_name} - 10 Year Moisture Trend")
+    plt.plot(df['Year'], df['NDVI'], color='green', marker='o', label='NDVI (Vegetation)')
+    plt.plot(df['Year'], df['NDMI'], color='purple', marker='^', label='NDMI (Moisture)')
+    plt.title(f"{prop_name} - 10 Year Indices Trend")
     plt.xlabel("Year")
-    plt.ylabel("NDWI")
+    plt.ylabel("Index Value")
+    plt.legend()
     plt.grid(True)
     plt.savefig(chart_filename, bbox_inches='tight')
     plt.close()
 
-    # Automated Logic
-    latest_moisture = df.iloc[-1]['Moisture_NDWI']
-    prev_moisture = df.iloc[-2]['Moisture_NDWI']
-    
-    if latest_moisture > prev_moisture:
-        summary = f"In {years[-1]}, moisture levels decreased (drier) compared to the previous year."
-    else:
-        summary = f"In {years[-1]}, moisture levels increased (wetter) compared to the previous year, indicating resilience."
+    # Automated Summary
+    latest = df.iloc[-1]
+    summary = f"In {years[-1]}, {prop_name} recorded a rainfall of {latest['Rainfall_mm']} mm. The vegetation health (NDVI) is {latest['NDVI']} and vegetation moisture (NDMI) is {latest['NDMI']}."
 
     # Generate PDF
     pdf = PDF()
@@ -90,13 +141,12 @@ for prop in config['properties']:
     
     pdf.image(chart_filename, x=15, w=180)
     
-    output_filename = f'{prop_name.replace(" ", "_")}_LIVE_Report.pdf'
+    output_filename = f'{prop_name.replace(" ", "_")}_Full_Report.pdf'
     pdf.output(output_filename)
     
-    # Cleanup
     if os.path.exists(chart_filename):
         os.remove(chart_filename)
         
     print(f"✅ Success! {prop_name} report saved as {output_filename}")
 
-print("All properties processed successfully!")
+print("\nAll properties processed successfully!")
